@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Markdown → HTML Converter</title>
+
+<!-- icons + marked + DOMPurify -->
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@2.4.0/dist/purify.min.js"></script>
+
+<style>
+  :root{
+    --bg: #081226;
+    --panel: rgba(255,255,255,0.03);
+    --glass: rgba(255,255,255,0.04);
+    --accentA: #7b61ff;
+    --accentB: #00e1ff;
+    --textLight: #e9f3ff;
+    --mutedLight: rgba(233,243,255,0.78);
+    --radius: 14px;
+    --gap: 18px;
+    --footer-safe: 110px; /* ensures floating items + footer won't overlap content */
+    --max-width: 1180px;
+  }
+
+  /* Light theme vars */
+  [data-theme="light"]{
+    --bg: #f6fafc;
+    --panel: rgba(2,6,23,0.02);
+    --glass: rgba(0,0,0,0.03);
+    --accentA: #0072ff;
+    --accentB: #00c6ff;
+    --textLight: #0f2130;
+    --mutedLight: rgba(15,33,48,0.78);
+  }
+
+  *{box-sizing:border-box;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial}
+  html,body{height:100%;margin:0;background:linear-gradient(180deg,var(--bg), #031426);color:var(--textLight);-webkit-font-smoothing:antialiased}
+  body[data-theme="light"]{background:linear-gradient(180deg,#f6fafc,#eef7ff);}
+
+  /* page padding to avoid footer overlap */
+  body{padding-bottom: var(--footer-safe);}
+
+  /* Layout grid: editor & preview keep same height */
+  .container{
+    max-width: var(--max-width);
+    margin:28px auto;
+    padding:18px;
+    display:grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--gap);
+    align-items:start;
+    align-content:start;
+  }
+  @media (max-width:980px){
+    .container{
+      grid-template-columns: 1fr;
+      padding:12px;
+      gap:12px;
+    }
+  }
+
+  /* card: equal heights using flex + min-height */
+  .card{
+    background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+    border-radius: var(--radius);
+    padding:14px;
+    box-shadow:0 12px 40px rgba(0,0,0,0.45);
+    border:1px solid rgba(255,255,255,0.03);
+    min-height:420px;
+    display:flex;
+    flex-direction:column;
+    gap:12px;
+  }
+  body[data-theme="light"] .card{ box-shadow:0 8px 30px rgba(2,6,23,0.06); border:1px solid rgba(2,6,23,0.03); }
+
+  /* controls row: make it wrap nicely when narrow */
+  .controls{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    gap:12px;
+    flex-wrap:wrap;
+  }
+  .group{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .btn{
+    display:inline-flex;align-items:center;gap:8px;border:0;padding:10px 12px;border-radius:10px;background:linear-gradient(90deg,var(--accentB),var(--accentA));color:#001;cursor:pointer;font-weight:700;
+    box-shadow:0 10px 30px rgba(0,0,0,0.35);
+  }
+  .btn:focus{outline:3px solid rgba(0,0,0,0.08)}
+  .ghost{
+    background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--mutedLight);padding:8px 10px;border-radius:10px;cursor:pointer;
+  }
+  .ghost:focus{outline:3px solid rgba(255,255,255,0.03)}
+  .iconBtn{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;border:0;background:rgba(255,255,255,0.02);cursor:pointer}
+  .iconBtn:hover,.btn:hover,.ghost:hover{transform:translateY(-3px);transition:all .12s ease}
+
+  /* editor / preview areas */
+  textarea#md{
+    flex:1;width:100%;min-height:300px;border-radius:10px;padding:12px;background:rgba(0,0,0,0.12);color:var(--textLight);border:1px solid rgba(255,255,255,0.02);resize:vertical;font-size:15px;line-height:1.5;
+    min-height:240px;
+  }
+  .preview{
+    flex:1;overflow:auto;padding:12px;border-radius:10px;background:rgba(0,0,0,0.06);color:var(--textLight);border:1px solid rgba(255,255,255,0.02);
+    min-height:240px;
+  }
+  body[data-theme="light"] .preview{background:rgba(2,6,23,0.03); color:var(--textLight);}
+
+  .note{font-size:13px;color:var(--mutedLight)}
+  .resultActions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  /* drag & drop styling */
+  .dropZone{
+    border:2px dashed rgba(255,255,255,0.04);
+    border-radius:10px;padding:8px;text-align:center;color:var(--mutedLight);transition:all .12s;
+    display:flex;flex-direction:column;gap:10px;flex:1;
+    min-height:220px;
+  }
+  .dropZone.dragover{background:linear-gradient(90deg, rgba(0,225,255,0.04), rgba(123,97,255,0.04)); border-color:rgba(123,97,255,0.32); box-shadow:0 10px 30px rgba(123,97,255,0.06) inset}
+
+  /* copy & download buttons hidden initially */
+  #copyBtn,#downloadRaw,#downloadFull{display:none}
+
+  /* preview content styling */
+  .preview h1,.preview h2,.preview h3{color:var(--textLight);margin-top:8px}
+  .preview p{color:var(--textLight)}
+  .preview a{color:var(--accentB);text-decoration:underline}
+  .preview pre{background:rgba(0,0,0,0.24);padding:10px;border-radius:8px;color:var(--textLight);overflow:auto}
+
+  /* floating theme toggle - keep high z and avoid overlapping footer */
+  .themeToggle{
+    position:fixed;top:18px;right:18px;z-index:1200;display:inline-flex;align-items:center;gap:8px;padding:8px;border-radius:12px;background:linear-gradient(90deg,var(--accentB),var(--accentA));color:#001;box-shadow:0 12px 40px rgba(0,0,0,0.45);cursor:pointer;
+  }
+  .themeToggle i{font-size:16px}
+
+  /* footer multi-colour slider - sits above body content due to padding */
+  .footer{position:fixed;left:0;right:0;bottom:12px;display:flex;justify-content:center;pointer-events:none;z-index:1000}
+  .slider{width:min(var(--max-width),calc(100% - 32px));padding:10px;border-radius:999px;background:linear-gradient(90deg, rgba(255,0,127,0.12), rgba(255,204,0,0.10), rgba(0,255,204,0.08));backdrop-filter:blur(6px);box-shadow:0 12px 40px rgba(0,0,0,0.45)}
+  .marquee{white-space:nowrap;display:inline-block;font-weight:700;color:var(--textLight);animation:marq 14s linear infinite}
+  @keyframes marq{0%{transform:translateX(100%)}100%{transform:translateX(-100%)}}
+
+  /* small screens adjustments */
+  @media (max-width:640px){
+    .themeToggle{top:10px;right:10px;padding:6px}
+    .iconBtn{width:40px;height:40px}
+    textarea#md{min-height:200px}
+    .card{min-height:300px}
+  }
+</style>
+</head>
+<body data-theme="neon" aria-live="polite">
+
+<!-- Floating theme toggle (top-right) -->
+<button id="themeToggle" class="themeToggle" title="Toggle dark / light theme" aria-label="Toggle theme">
+  <i id="themeIcon" class="fa-solid fa-moon" aria-hidden="true"></i>
+  <span style="font-weight:700">Theme</span>
+</button>
+
+<div class="container" role="main">
+  <!-- Editor Card -->
+  <div class="card" aria-label="Markdown editor">
+    <div class="controls" role="toolbar" aria-label="Editor controls">
+      <div class="group" aria-hidden="false">
+        <button id="convertBtn" class="btn" title="Convert (Ctrl+Enter)"><i class="fa-solid fa-arrow-right-from-bracket" aria-hidden="true"></i> Convert</button>
+        <button id="sampleBtn" class="ghost" title="Load sample markdown"><i class="fa-solid fa-flask" aria-hidden="true"></i> Sample</button>
+        <button id="clearBtn" class="ghost" title="Clear editor"><i class="fa-solid fa-trash" aria-hidden="true"></i> Clear</button>
+      </div>
+
+      <div class="group">
+        <div class="note" aria-hidden="true">Input</div>
+        <button id="openFileBtn" class="iconBtn" title="Open .md file" aria-label="Open file"><i class="fa-solid fa-file-import" aria-hidden="true"></i></button>
+        <input id="fileInput" type="file" accept=".md,text/markdown,text/plain" style="display:none" aria-hidden="true">
+      </div>
+    </div>
+
+    <div id="dropZone" class="dropZone" aria-label="Markdown drop zone">
+      <textarea id="md" placeholder="Type or paste Markdown here..." aria-label="Markdown input"># Hello — Markdown to HTML
+
+Type or paste markdown in the left panel. Use Convert or Ctrl+Enter to render; drag & drop a .md file to import.
+
+- Headings, lists, code blocks, links, tables supported.
+</textarea>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;width:100%">
+        <div class="note">Tip: Drag & drop a .md file here, or press Convert / Ctrl+Enter</div>
+        <div style="display:flex;gap:8px">
+          <button id="autoToggle" class="ghost" title="Toggle live preview (auto)"><i id="autoIcon" class="fa-solid fa-bolt" aria-hidden="true"></i> Auto</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Preview / Result Card -->
+  <div class="card" aria-label="HTML preview">
+    <div class="controls" aria-label="Preview controls">
+      <div class="group"><div class="note">Preview</div></div>
+
+      <div class="resultActions" role="group" aria-label="Result actions">
+        <button id="copyBtn" class="btn" title="Copy HTML" aria-label="Copy HTML"><i class="fa-regular fa-copy" aria-hidden="true"></i> Copy</button>
+        <button id="downloadRaw" class="ghost" title="Download HTML fragment"><i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i> Raw</button>
+        <button id="downloadFull" class="ghost" title="Download full HTML page"><i class="fa-solid fa-file-code" aria-hidden="true"></i> Full</button>
+      </div>
+    </div>
+
+    <div id="preview" class="preview" aria-live="polite" aria-label="Converted HTML preview">
+      <div class="note">Converted HTML will appear here after you press Convert (or while typing if Auto is on).</div>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
+      <div class="note">Output is sanitized with DOMPurify</div>
+      <div style="display:flex;gap:8px">
+        <button id="clearPreview" class="ghost" title="Clear preview">Clear</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- footer -->
+<div class="footer" aria-hidden="true">
+  <div class="slider">
+    <div class="marquee">✨ If there is any fault in any tool please let us know ✨</div>
+  </div>
+</div>
+
+<script>
+/* --- App logic (layout fixes preserved) --- */
+const mdEl = document.getElementById('md');
+const convertBtn = document.getElementById('convertBtn');
+const previewEl = document.getElementById('preview');
+const copyBtn = document.getElementById('copyBtn');
+const downloadRaw = document.getElementById('downloadRaw');
+const downloadFull = document.getElementById('downloadFull');
+const clearBtn = document.getElementById('clearBtn');
+const clearPreviewBtn = document.getElementById('clearPreview');
+const sampleBtn = document.getElementById('sampleBtn');
+const fileInput = document.getElementById('fileInput');
+const openFileBtn = document.getElementById('openFileBtn');
+const dropZone = document.getElementById('dropZone');
+const autoToggle = document.getElementById('autoToggle');
+const autoIcon = document.getElementById('autoIcon');
+
+const themeToggle = document.getElementById('themeToggle');
+const themeIcon = document.getElementById('themeIcon');
+
+let autoPreview = false;
+let lastHtml = '';
+let currentTheme = localStorage.getItem('md.theme') || (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'neon');
+document.body.setAttribute('data-theme', currentTheme);
+updateThemeIcon();
+
+/* MARKED + DOMPurify options */
+marked.setOptions({ gfm:true, breaks:false, headerIds:true, mangle:false });
+
+function renderMarkdown(source){
+  try{
+    const raw = marked.parse(source || '');
+    const clean = DOMPurify.sanitize(raw, {USE_PROFILES: {html: true}});
+    lastHtml = clean;
+    previewEl.innerHTML = clean || '<div class="note">Converted HTML will appear here after you press Convert.</div>';
+    if(clean && clean.trim() !== ''){
+      copyBtn.style.display = 'inline-flex';
+      downloadRaw.style.display = 'inline-flex';
+      downloadFull.style.display = 'inline-flex';
+    } else {
+      copyBtn.style.display = 'none';
+      downloadRaw.style.display = 'none';
+      downloadFull.style.display = 'none';
+    }
+  }catch(e){
+    previewEl.innerHTML = '<div class="note">Error rendering Markdown.</div>';
+    console.error(e);
+  }
+}
+
+/* convert button */
+convertBtn.addEventListener('click', ()=> renderMarkdown(mdEl.value));
+
+/* copy HTML */
+copyBtn.addEventListener('click', async ()=>{
+  try{
+    await navigator.clipboard.writeText(lastHtml);
+    copyBtn.innerHTML = '<i class="fa-solid fa-check"></i> Copied';
+    setTimeout(()=>{ copyBtn.innerHTML = '<i class="fa-regular fa-copy"></i> Copy'; }, 1400);
+  }catch(e){
+    alert('Copy failed. Your browser may block clipboard access.');
+  }
+});
+
+/* download raw fragment */
+downloadRaw.addEventListener('click', ()=>{
+  const blob = new Blob([lastHtml], {type:'text/html'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'converted.html'; a.click();
+});
+
+/* download full HTML page */
+downloadFull.addEventListener('click', ()=>{
+  const title = document.querySelector('title').textContent || 'Converted';
+  const full = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title></head>
+<body>
+${lastHtml}
+</body>
+</html>`;
+  const blob = new Blob([full], {type:'text/html'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'converted-full.html'; a.click();
+});
+
+/* clear editor & preview */
+clearBtn.addEventListener('click', ()=>{
+  mdEl.value = '';
+  if(!autoPreview) renderMarkdown('');
+});
+clearPreviewBtn.addEventListener('click', ()=>{ previewEl.innerHTML = '<div class="note">Converted HTML will appear here after you press Convert.</div>'; copyBtn.style.display='none'; downloadRaw.style.display='none'; downloadFull.style.display='none'; });
+
+/* sample */
+sampleBtn.addEventListener('click', ()=>{
+  mdEl.value = `# Sample Markdown
+
+This is a *sample*. Try lists, code blocks, images, and tables.
+
+## List
+- Item A
+- Item B
+
+## Code
+\\\`js
+console.log('hello world');
+\\\`
+
+## Table
+| Name | Age |
+|---|---|
+| Alice | 30 |
+| Bob | 28 |
+`;
+  if(autoPreview) renderMarkdown(mdEl.value);
+});
+
+/* file open / drag & drop */
+openFileBtn.addEventListener('click', ()=> fileInput.click());
+fileInput.addEventListener('change', async (e)=>{
+  const f = e.target.files && e.target.files[0];
+  if(!f) return;
+  const text = await f.text();
+  mdEl.value = text;
+  renderMarkdown(text);
+});
+
+/* drag & drop */
+['dragenter','dragover'].forEach(ev => dropZone.addEventListener(ev, e=>{ e.preventDefault(); e.stopPropagation(); dropZone.classList.add('dragover'); }));
+['dragleave','drop'].forEach(ev => dropZone.addEventListener(ev, e=>{ e.preventDefault(); e.stopPropagation(); dropZone.classList.remove('dragover'); }));
+dropZone.addEventListener('drop', async (e)=>{
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if(!f) return;
+  const text = await f.text();
+  mdEl.value = text;
+  renderMarkdown(text);
+});
+
+/* auto preview toggle */
+autoToggle.addEventListener('click', ()=>{
+  autoPreview = !autoPreview;
+  autoIcon.className = autoPreview ? 'fa-solid fa-bolt' : 'fa-solid fa-bolt';
+  autoToggle.style.borderColor = autoPreview ? 'rgba(0,225,255,0.36)' : 'transparent';
+  if(autoPreview) renderMarkdown(mdEl.value);
+});
+
+/* live typing preview if autoPreview is on (debounced) */
+let typingTimer = null;
+mdEl.addEventListener('input', ()=>{
+  if(autoPreview){
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(()=> renderMarkdown(mdEl.value), 300);
+  }
+});
+
+/* keyboard shortcuts */
+mdEl.addEventListener('keydown', e=>{
+  if(e.ctrlKey && e.key === 'Enter'){ e.preventDefault(); renderMarkdown(mdEl.value); }
+});
+
+/* Theme toggle (floating) */
+themeToggle.addEventListener('click', ()=>{
+  const cur = document.body.getAttribute('data-theme') || 'neon';
+  const next = cur === 'light' ? 'neon' : 'light';
+  document.body.setAttribute('data-theme', next);
+  localStorage.setItem('md.theme', next);
+  updateThemeIcon();
+});
+function updateThemeIcon(){
+  const cur = document.body.getAttribute('data-theme') || 'neon';
+  themeIcon.className = cur === 'light' ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
+}
+
+/* utility escape */
+function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+/* initial state */
+(function init(){
+  if(localStorage.getItem('md.theme')){ document.body.setAttribute('data-theme', localStorage.getItem('md.theme')); updateThemeIcon(); }
+  // hide download/copy initially
+  copyBtn.style.display = 'none';
+  downloadRaw.style.display = 'none';
+  downloadFull.style.display = 'none';
+  // optional initial render (commented out)
+  // renderMarkdown(mdEl.value);
+})();
+</script>
+</body>
+</html>
